@@ -2,6 +2,7 @@ import { sb } from './supabase.js';
 import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable, printSlips, setupPrintSelection, RETURN_TYPE_BADGES } from './ui.js';
 import { requireAuth } from './auth.js';
 import { canReturn, openReturnModal, setupOrderReturn } from './order-return.js';
+import { toOrderStatusFilter } from './order-status.ts';
 import { PAGE_SIZE, formatCurrency, formatAmount, formatDate, toDateInputValue, dateRange, debounce, totalPages, escapeHtml, itemSummary, round2, sum, groupBy, negativeClass } from './utils.js';
 
 let currentPage = 1;
@@ -164,8 +165,7 @@ async function fetchOrderRows() {
 // 篩選與分頁必須以組為單位在 SQL 做：前端藏掉接續單會讓每頁張數錯亂，
 // 日期區間只命中 B 時 A 又被濾掉，整組就消失了。各條件套用的層級見 search_order_groups 的註解。
 async function fetchGroupRows() {
-  const statuses = { active: ['draft', 'confirmed'], all: null }[searchStatus.value]
-    ?? [searchStatus.value];
+  const statuses = toOrderStatusFilter(searchStatus.value);
 
   const { data: groups, error } = await sb.rpc('search_order_groups', {
     p_date_from: searchDateFrom.value || null,
