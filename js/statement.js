@@ -56,6 +56,11 @@ let currentTo = '';
 // 已載入明細的客戶，避免重複切換時重撈。每次查詢清空。
 const loadedPartners = new Set();
 
+// 查詢與準備列印互斥：任一進行中都會鎖住查詢、分頁與列印，
+// 否則列印等明細時對帳單被換掉，會印出空白頁。
+let isSearching = false;
+let preparingButton = null;
+
 const LINES_LOADING = '<tr><td colspan="8" class="text-center">載入中…</td></tr>';
 
 function init() {
@@ -109,9 +114,9 @@ async function searchStatements() {
 }
 
 // 查詢期間鎖住分頁鈕：查到一半換分頁，回來的結果會以另一種往來對象的用語呈現。
-function setSearching(isSearching) {
-  btnSearch.disabled = isSearching;
-  partnerTypeTabs.forEach(btn => { btn.disabled = isSearching; });
+function setSearching(value) {
+  isSearching = value;
+  syncSelectionUI();
 }
 
 // 先清空再查：查詢失敗或日期不合法時，不能讓上一個分頁的對帳單留在新分頁底下。
@@ -138,8 +143,6 @@ function renderEmpty(message) {
   toolbarEl.hidden = true;
   hintEl.hidden = false;
   hintEl.textContent = message;
-  btnPrintSelected.disabled = true;
-  btnPrintAll.disabled = true;
   syncSelectionUI();
 }
 
@@ -204,7 +207,6 @@ function applyKeyword() {
   toolbarEl.hidden = !hasMatch;
   hintEl.hidden = hasMatch;
   hintEl.textContent = hasMatch ? '' : `找不到符合「${keywordInput.value.trim()}」的${terms().partner}。`;
-  btnPrintAll.disabled = !hasMatch;
   syncSelectionUI();
 
   // 正在看的對象仍在結果內就不跳走，否則改看第一筆；沒有結果時不顯示任何對帳單。
@@ -214,22 +216,28 @@ function applyKeyword() {
 const visibleSelectedIds = () => [...visibleIds].filter(id => selectedIds.has(id));
 
 // 載入單一客戶的明細並填入其 section。已載入過的直接略過，避免重複切換時重撈。
+// 回傳明細是否已就緒，列印前要靠它判斷能不能送印。
 async function loadLines(partnerId) {
-  if (loadedPartners.has(partnerId)) return;
+  if (loadedPartners.has(partnerId)) return true;
 
   const section = statementArea.querySelector(`.statement-section[data-partner-id="${partnerId}"]`);
   const tbody = section?.querySelector('.statement-table tbody');
-  if (!tbody) return;
+  if (!tbody) return false;
 
   try {
     const lines = await fetchStatementLines(partnerType, partnerId, currentFrom, currentTo);
+    // 等待期間重新查詢過，這個 tbody 已被換掉：不能標成已載入，否則新的對帳單會永遠停在「載入中」。
+    if (!tbody.isConnected) return false;
     tbody.innerHTML = renderLineRows(lines);
     loadedPartners.add(partnerId);
+    return true;
   } catch (error) {
+    if (!tbody.isConnected) return false;
     console.error('Error loading statement lines:', error);
     // 不加進 loadedPartners：保留下次切換或列印時重試的機會。
     tbody.innerHTML = `<tr><td colspan="8" class="text-center">明細載入失敗，請重新切換此${terms().partner}</td></tr>`;
     showToast('載入明細失敗: ' + error.message, 'error');
+    return false;
   }
 }
 
@@ -237,8 +245,17 @@ function syncSelectionUI() {
   const count = visibleSelectedIds().length;
   const partnerCount = visibleIds.size;
 
-  btnPrintSelected.disabled = count === 0;
+  const isBusy = isSearching || preparingButton !== null;
+
+  btnSearch.disabled = isBusy;
+  partnerTypeTabs.forEach(btn => { btn.disabled = isBusy; });
+
+  btnPrintSelected.disabled = isBusy || count === 0;
+  btnPrintAll.disabled = isBusy || partnerCount === 0;
   btnPrintSelected.textContent = count > 0 ? `列印選取（${count}）` : '列印選取';
+  btnPrintAll.textContent = '列印全部';
+  if (preparingButton) preparingButton.textContent = '準備中...';
+
   selectCountEl.textContent = partnerCount > 0 ? `已選 ${count} / ${partnerCount} 家` : '';
 
   selectAllEl.checked = partnerCount > 0 && count === partnerCount;
@@ -412,19 +429,21 @@ function printMarkedSections() {
 
 // 列印要輸出完整明細，但明細是按需載入的——先把目標客戶中「從沒點開過」的補撈進 DOM 再送印。
 async function preparePrintAndPrint(partnerIds, button) {
-  const previousText = button.textContent;
-  button.disabled = true;
-  button.textContent = '準備中...';
+  preparingButton = button;
+  syncSelectionUI();
   try {
-    await Promise.all(partnerIds.map(id => loadLines(id)));
+    const ready = await Promise.all(partnerIds.map(id => loadLines(id)));
+    // 缺明細但有總額的對帳單不能交給客戶，任一家失敗就整批不印。
+    const failedCount = ready.filter(ok => !ok).length;
+    if (failedCount > 0) throw new Error(`${failedCount} 家明細載入失敗，已取消列印`);
     markSectionsToPrint(partnerIds);
     printMarkedSections();
   } catch (error) {
     console.error('Error preparing print:', error);
     showToast('準備列印失敗: ' + error.message, 'error');
   } finally {
-    button.disabled = false;
-    button.textContent = previousText;
+    preparingButton = null;
+    syncSelectionUI();
   }
 }
 

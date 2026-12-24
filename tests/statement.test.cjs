@@ -205,6 +205,81 @@ const visibleSections = page => page.locator('.statement-section')
   await page.waitForTimeout(500);
   r.check('清除搜尋後保留原本的勾選', await page.innerText('#select-count'), '已選 19 / 20 家');
 
+  // 以下用可控制回應的明細 API 驗證載入與列印的競態
+  const jsonRoute = (route, body, headers = {}) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', ...headers },
+    body: JSON.stringify(body)
+  });
+  const makeLine = (order_no, product_name) => ({
+    partner_id: 's-1', product_name, spec: '', unit: '支', unit_price: 100,
+    order_date: '2026-11-01', order_no, type: 'purchase', qty: 1, subtotal: 100
+  });
+  let lineHandler;
+  await page.route('**/rest/v1/statement_line_view**', route => lineHandler(route));
+  const research = async () => {
+    await page.click('#btn-search');
+    await page.waitForFunction(() => !document.querySelector('#btn-search').disabled);
+  };
+  const activeRows = page.locator('.statement-section.is-active .statement-table tbody tr');
+
+  // 準備列印期間鎖住會換掉對帳單的操作，勾選與搜尋也不能提早解鎖
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  lineHandler = async route => { await gate; await jsonRoute(route, [makeLine('PO-1', '甲')]); };
+  await research();
+  await page.evaluate(() => { window.printed = null; });
+  await page.click('#btn-print-all');
+  r.truthy('準備列印時鎖住查詢與分頁', await page.isDisabled('#btn-search')
+    && await page.isDisabled('.tab-btn[data-type="customer"]'));
+  await page.fill('#statement-keyword', 's20');
+  await page.waitForTimeout(400);
+  r.truthy('準備期間搜尋不會解鎖列印', await page.isDisabled('#btn-print-all') && await page.isDisabled('#btn-print-selected'));
+  r.check('準備期間按鈕文字', await page.innerText('#btn-print-all'), '準備中...');
+  release();
+  await page.waitForFunction(() => window.printed);
+  r.check('印出按下當時的全部對象', await page.evaluate(() => window.printed.length), 20);
+  r.check('列印後數量依目前搜尋結果', await page.innerText('#btn-print-selected'), '列印選取（1）');
+  await page.fill('#statement-keyword', '');
+  await page.waitForTimeout(400);
+
+  // 舊查詢的明細較晚回來，不可讓新對帳單停在載入中
+  let releaseOld;
+  const oldGate = new Promise(resolve => { releaseOld = resolve; });
+  let calls = 0;
+  lineHandler = async route => {
+    calls++;
+    if (calls === 1) { await oldGate; return jsonRoute(route, [makeLine('OLD', '舊')]); }
+    if (calls === 2) { await new Promise(resolve => setTimeout(resolve, 1000)); return jsonRoute(route, [], { 'content-range': '*/0' }); }
+    return jsonRoute(route, [makeLine('NEW', '新')]);
+  };
+  await research();
+  await page.locator('.tab-label').nth(1).click();
+  await research();
+  releaseOld();
+  await page.waitForTimeout(1500);
+  await page.locator('.tab-label').nth(1).click();
+  await page.waitForTimeout(500);
+  r.truthy('過期回應不影響新對帳單', (await activeRows.first().innerText()).includes('NEW'));
+
+  // 明細載入失敗就不送印；這段的 console error 是預期內的
+  const errorsBefore = errors.length;
+  lineHandler = route => route.fulfill({
+    status: 400, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
+    body: JSON.stringify({ message: '測試失敗' })
+  });
+  await page.fill('#statement-keyword', 's20');
+  await research();
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { window.printed = null; });
+  await page.click('#btn-print-all');
+  await page.waitForFunction(() => !document.querySelector('#btn-print-all').disabled);
+  r.check('明細載入失敗時不列印', await page.evaluate(() => window.printed), null);
+  // 清除搜尋會重試載入目前對象，等它也失敗完再清掉預期內的錯誤
+  await page.fill('#statement-keyword', '');
+  await page.waitForTimeout(800);
+  errors.splice(errorsBefore);
+
   // 切回客戶：查無資料時不可殘留供應商的對帳單
   await page.click('.tab-btn[data-type="customer"]');
   await page.waitForTimeout(1000);
