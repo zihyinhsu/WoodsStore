@@ -1,5 +1,5 @@
 import { sb } from './supabase.js';
-import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable } from './ui.js';
+import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable, setActiveTab } from './ui.js';
 import { requireAuth } from './auth.js';
 import { openPartnerProfitModal } from './partner-profit-modal.js';
 import { PAGE_SIZE, totalPages, escapeHtml } from './utils.js';
@@ -148,10 +148,9 @@ requireAuth(() => {
   loadPartners();
 
   document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      e.target.classList.add('active');
-      currentType = e.target.getAttribute('data-type');
+    btn.addEventListener('click', () => {
+      currentType = btn.getAttribute('data-type');
+      setActiveTab('data-type', currentType);
       currentPage = 1;
       loadPartners();
     });

@@ -30,7 +30,7 @@
     }
     .statement-layout {
       display: grid;
-      grid-template-columns: 240px minmax(0, 1fr);
+      grid-template-columns: 280px minmax(0, 1fr);
       gap: 1.5rem;
       align-items: start;
     }
@@ -97,6 +97,8 @@
     }
     .tab-label {
       flex: 1;
+      /* 自己也是 .statement-tab 的 flex item：少了這行不肯縮到內容寬以下，長名稱會把金額擠出框外 */
+      min-width: 0;
       display: inline-flex;
       align-items: center;
       justify-content: space-between;
@@ -261,7 +263,7 @@
       margin: 12mm 0.6in;
     }
     @media print {
-      .statement-controls, .mobile-topbar, .sidebar, .sidebar-backdrop,
+      .statement-controls, .tabs, .mobile-topbar, .sidebar, .sidebar-backdrop,
       .statement-sidebar, .statement-tabs, .statement-hint, .statement-toolbar {
         display: none !important;
       }
@@ -363,6 +365,11 @@
   <div class="container">
     <div class="d-flex justify-between align-center mb-4 statement-controls">
       <h2>對帳單</h2>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="對帳對象">
+      <button class="tab-btn active" data-type="customer" role="tab" aria-selected="true">客戶（應收）</button>
+      <button class="tab-btn" data-type="supplier" role="tab" aria-selected="false">供應商（應付）</button>
     </div>
 
     <div class="glass-card mb-4 statement-controls">

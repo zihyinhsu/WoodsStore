@@ -17,7 +17,7 @@ import {
   fetchSupplierPurchaseTotals
 } from './supplier-purchase.js';
 import { openSupplierPurchaseModal } from './supplier-purchase-modal.js';
-import { showToast, renderPagination, setupResponsiveTable } from './ui.js';
+import { showToast, renderPagination, setupResponsiveTable, setActiveTab } from './ui.js';
 import { requireAuth } from './auth.js';
 import { formatCurrency, formatDate, dateRange, debounce, totalPages, escapeHtml, negativeClass } from './utils.js';
 
@@ -447,11 +447,7 @@ function selectCostView(view) {
   if (view === costView) return;
   costView = view;
 
-  document.querySelectorAll('.tabs .tab-btn').forEach(btn => {
-    const isTarget = btn.getAttribute('data-view') === view;
-    btn.classList.toggle('active', isTarget);
-    btn.setAttribute('aria-selected', String(isTarget));
-  });
+  setActiveTab('data-view', view);
 
   document.querySelectorAll('.tab-panel').forEach(panel => {
     panel.hidden = panel.getAttribute('data-view-panel') !== view;

@@ -1,5 +1,5 @@
 import { sb } from './supabase.js';
-import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable, printSlips, setupPrintSelection } from './ui.js';
+import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable, setActiveTab, printSlips, setupPrintSelection } from './ui.js';
 import { requireAuth } from './auth.js';
 import { openSupplierPurchaseModal } from './supplier-purchase-modal.js';
 import { PAGE_SIZE, formatCurrency, formatAmount, formatDate, toDateInputValue, dateRange, debounce, round2, sum, groupBy, totalPages, escapeHtml, orderSearchLink, itemSummary, negativeClass, toDeduction } from './utils.js';
@@ -99,11 +99,7 @@ function applyDirectionLabels() {
   document.querySelectorAll('[data-dir-placeholder]').forEach(el => {
     el.placeholder = fill(el.getAttribute('data-dir-placeholder'));
   });
-  document.querySelectorAll('.tab-btn[data-dir]').forEach(btn => {
-    const isTarget = btn.getAttribute('data-dir') === direction;
-    btn.classList.toggle('active', isTarget);
-    btn.setAttribute('aria-selected', String(isTarget));
-  });
+  setActiveTab('data-dir', direction);
 }
 
 // 切分頁等於換一批往來對象：上一個方向的對象、單據篩選與勾選列印都不再適用，全部歸零。

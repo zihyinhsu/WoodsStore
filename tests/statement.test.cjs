@@ -99,6 +99,61 @@ const visibleSections = page => page.locator('.statement-section')
   r.truthy('查無資料時隱藏全選列', await page.locator('#statement-toolbar').isHidden());
   r.check('查無資料時無 tab', await page.locator('.statement-tab').count(), 0);
 
+  // 供應商分頁：用假資料，不依賴資料庫裡有沒有進貨單
+  const summaryTypes = [];
+  const lineQueries = [];
+  await page.route('**/rest/v1/rpc/statement_summary', route => {
+    const type = JSON.parse(route.request().postData()).p_partner_type;
+    summaryTypes.push(type);
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(type !== 'supplier' ? [] : [{
+        id: 's-1', partner_no: 'S001', name: '測試名稱很長很長的供應商股份有限公司', tax_id: '', phone: '', address: '',
+        prev_balance: 200, prev_paid: 50, current_sales: 700, current_paid: 300, total_balance: 1260984.25
+      }])
+    });
+  });
+  await page.route('**/rest/v1/statement_line_view**', route => {
+    lineQueries.push(new URL(route.request().url()).searchParams.get('type'));
+    const line = { partner_id: 's-1', product_name: '矽利康', spec: '', unit: '支', unit_price: 100 };
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        { ...line, order_date: '2026-11-01', order_no: 'PO-1', type: 'purchase', qty: 10, subtotal: 1000 },
+        { ...line, order_date: '2026-11-05', order_no: 'PR-1', type: 'purchase_return', qty: -3, subtotal: -300 }
+      ])
+    });
+  });
+
+  await page.click('.tab-btn[data-type="supplier"]');
+  await page.waitForTimeout(1000);
+  r.check('供應商分頁為選取狀態',
+    await page.getAttribute('.tab-btn[data-type="supplier"]', 'aria-selected'), 'true');
+  r.check('切換後以供應商查詢', summaryTypes, ['supplier']);
+  r.check('明細只查進貨與進貨退出', lineQueries, ['in.(purchase,purchase_return)']);
+  r.truthy('長名稱不會把金額擠出框外', await page.locator('.statement-tab').first().evaluate(tab =>
+    tab.querySelector('.tab-balance').getBoundingClientRect().right <= tab.getBoundingClientRect().right));
+  const slip = page.locator('.statement-section.is-active');
+  r.check('標題為應付帳款', await slip.locator('.statement-header h2').innerText(), '應付帳款明細表');
+  r.check('合計區用應付用語', (await slip.locator('.totals-table th').allInnerTexts()).map(t => t.trim()),
+    ['前期累計應付未付', '前期累計已付（已含於上列計算）', '本期應付', '本期已付', '合計應付']);
+  const lineRows = slip.locator('.statement-table tbody tr');
+  r.check('進貨與退出各一列', await lineRows.count(), 2);
+  r.check('只有退出列標退貨', await lineRows.locator('.return-tag').count(), 1);
+  r.check('退出列數量為負', (await lineRows.nth(1).locator('td').nth(4).innerText()).trim(), '-3');
+
+  await page.emulateMedia({ media: 'print' });
+  r.truthy('列印時隱藏對象分頁', await page.locator('.tabs').isHidden());
+  await page.emulateMedia({ media: 'screen' });
+
+  // 切回客戶：查無資料時不可殘留供應商的對帳單
+  await page.click('.tab-btn[data-type="customer"]');
+  await page.waitForTimeout(1000);
+  r.check('切回客戶以客戶查詢', summaryTypes.at(-1), 'customer');
+  r.check('切回客戶不殘留供應商對帳單', await page.locator('.statement-section').count(), 0);
+
   r.finish(errors, blockedWrites);
   await browser.close();
 })().catch(e => { console.error('FATAL:', e.message); process.exit(1); });

@@ -1,4 +1,4 @@
-import { showToast } from './ui.js';
+import { showToast, setActiveTab } from './ui.js';
 import { requireAuth } from './auth.js';
 import { fetchStatementSummary, fetchStatementLines } from './statement-data.js';
 import { formatCurrency, formatDate, escapeHtml, dateRange, round2, toDeduction } from './utils.js';
@@ -15,6 +15,31 @@ const hintEl = document.getElementById('statement-hint');
 const toolbarEl = document.getElementById('statement-toolbar');
 const selectAllEl = document.getElementById('select-all');
 const selectCountEl = document.getElementById('select-count');
+const partnerTypeTabs = document.querySelectorAll('.tab-btn[data-type]');
+
+// 應收與應付各自一份對帳單、不混列：錢的方向相反，加在一起的合計沒有意義。
+// 用語集中在這裡，版面與列印共用同一套。
+const PARTNER_TYPES = {
+  customer: {
+    partner: '客戶',
+    title: '應收帳款明細表',
+    due: '應收',
+    unsettled: '未收',
+    settled: '已收',
+    order: '出貨'
+  },
+  supplier: {
+    partner: '供應商',
+    title: '應付帳款明細表',
+    due: '應付',
+    unsettled: '未付',
+    settled: '已付',
+    order: '進貨'
+  }
+};
+
+let partnerType = 'customer';
+const terms = () => PARTNER_TYPES[partnerType];
 
 let activePartnerId = null;
 let selectedIds = new Set();
@@ -50,15 +75,14 @@ async function searchStatements() {
     return;
   }
 
-  btnSearch.disabled = true;
+  setSearching(true);
   try {
     // 彙總（期前餘額／本期應收／本期已收／合計）由後端一次算好，前端不再拉明細。
     // 明細改在切到該客戶時才載入（見 loadLines），避免區間拉大時全部客戶明細一次進瀏覽器。
-    const customers = await fetchStatementSummary(from, to);
+    const customers = await fetchStatementSummary(partnerType, from, to);
 
     if (customers.length === 0) {
-      currentCustomers = [];
-      renderEmpty(from, to);
+      renderEmpty(`${formatDate(from)} ~ ${formatDate(to)} 期間內沒有任何${terms().partner}的對帳單。`);
       return;
     }
 
@@ -76,11 +100,29 @@ async function searchStatements() {
     console.error('Error searching statements:', error);
     showToast('查詢對帳單失敗: ' + error.message, 'error');
   } finally {
-    btnSearch.disabled = false;
+    setSearching(false);
   }
 }
 
-function renderEmpty(from, to) {
+// 查詢期間鎖住分頁鈕：查到一半換分頁，回來的結果會以另一種往來對象的用語呈現。
+function setSearching(isSearching) {
+  btnSearch.disabled = isSearching;
+  partnerTypeTabs.forEach(btn => { btn.disabled = isSearching; });
+}
+
+// 先清空再查：查詢失敗或日期不合法時，不能讓上一個分頁的對帳單留在新分頁底下。
+function selectPartnerType(next) {
+  if (next === partnerType) return;
+  partnerType = next;
+
+  setActiveTab('data-type', partnerType);
+  tabsEl.setAttribute('aria-label', `${terms().partner}對帳單`);
+  renderEmpty(`請選擇日期區間後按「查詢」，系統會列出該期間有對帳單的${terms().partner}。`);
+  searchStatements();
+}
+
+function renderEmpty(message) {
+  currentCustomers = [];
   activePartnerId = null;
   selectedIds = new Set();
   partnerCount = 0;
@@ -88,7 +130,7 @@ function renderEmpty(from, to) {
   statementArea.innerHTML = '';
   toolbarEl.hidden = true;
   hintEl.hidden = false;
-  hintEl.textContent = `${formatDate(from)} ~ ${formatDate(to)} 期間內沒有任何客戶的對帳單。`;
+  hintEl.textContent = message;
   btnPrintSelected.disabled = true;
   btnPrintAll.disabled = true;
   syncSelectionUI();
@@ -125,7 +167,7 @@ function renderStatements(customers, from, to) {
                 aria-selected="${index === 0}"
                 aria-controls="panel-${id}"
                 data-partner-id="${id}">
-          <span>${escapeHtml(customer.partner.name)}</span>
+          <span title="${escapeHtml(customer.partner.name)}">${escapeHtml(customer.partner.name)}</span>
           <span class="tab-balance ${balClass}">${escapeHtml(formatCurrency(customer.totalBalance))}</span>
         </button>
       </div>
@@ -153,13 +195,13 @@ async function loadLines(partnerId) {
   if (!tbody) return;
 
   try {
-    const lines = await fetchStatementLines(partnerId, currentFrom, currentTo);
+    const lines = await fetchStatementLines(partnerType, partnerId, currentFrom, currentTo);
     tbody.innerHTML = renderLineRows(lines);
     loadedPartners.add(partnerId);
   } catch (error) {
     console.error('Error loading statement lines:', error);
     // 不加進 loadedPartners：保留下次切換或列印時重試的機會。
-    tbody.innerHTML = '<tr><td colspan="8" class="text-center">明細載入失敗，請重新切換此客戶</td></tr>';
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center">明細載入失敗，請重新切換此${terms().partner}</td></tr>`;
     showToast('載入明細失敗: ' + error.message, 'error');
   }
 }
@@ -192,6 +234,7 @@ function toggleSelectAll(isSelected) {
 
 function renderStatementSection(customer, from, to, isActive) {
   const { partner, prevBalance, prevPaid, currentSales, currentPaid, totalBalance } = customer;
+  const { partner: partnerLabel, title, due, unsettled, settled } = terms();
 
   return `
     <section class="statement-section${isActive ? ' is-active' : ''}"
@@ -203,12 +246,12 @@ function renderStatementSection(customer, from, to, isActive) {
       <div class="statement-preview">
         <div class="statement-header">
           <h1>藝境裝璜材料行</h1>
-          <h2>應收帳款明細表</h2>
+          <h2>${title}</h2>
         </div>
 
         <div class="customer-info">
           <div>
-            <p><strong>客戶編號：</strong>${escapeHtml(partner.partner_no || '')}</p>
+            <p><strong>${partnerLabel}編號：</strong>${escapeHtml(partner.partner_no || '')}</p>
             <p><strong>公司名稱：</strong>${escapeHtml(partner.name || '')}</p>
             <p><strong>統一編號：</strong>${escapeHtml(partner.tax_id || '')}</p>
           </div>
@@ -240,15 +283,15 @@ function renderStatementSection(customer, from, to, isActive) {
         <div class="statement-footer">
           <table class="totals-table">
             <tbody>
-              <tr><th>前期累計應收未收</th><td>${escapeHtml(formatCurrency(prevBalance))}</td></tr>
+              <tr><th>前期累計${due}${unsettled}</th><td>${escapeHtml(formatCurrency(prevBalance))}</td></tr>
               <tr class="ref-row">
-                <th>前期累計已收<small>（已含於上列計算）</small></th>
+                <th>前期累計${settled}<small>（已含於上列計算）</small></th>
                 <td>${escapeHtml(formatCurrency(prevPaid))}</td>
               </tr>
-              <tr><th>本期應收</th><td>${escapeHtml(formatCurrency(currentSales))}</td></tr>
-              <tr><th>本期已收</th><td>${escapeHtml(formatCurrency(currentPaid))}</td></tr>
+              <tr><th>本期${due}</th><td>${escapeHtml(formatCurrency(currentSales))}</td></tr>
+              <tr><th>本期${settled}</th><td>${escapeHtml(formatCurrency(currentPaid))}</td></tr>
               <tr>
-                <th class="grand-total">合計應收</th>
+                <th class="grand-total">合計${due}</th>
                 <td class="grand-total">${escapeHtml(formatCurrency(totalBalance))}</td>
               </tr>
             </tbody>
@@ -262,7 +305,7 @@ function renderStatementSection(customer, from, to, isActive) {
 // 明細列渲染。抽成獨立函式，讓「初次建骨架」與「按需載入後填入」共用同一段。
 function renderLineRows(lines) {
   if (lines.length === 0) {
-    return '<tr><td colspan="8" class="text-center">此期間無出貨紀錄</td></tr>';
+    return `<tr><td colspan="8" class="text-center">此期間無${terms().order}紀錄</td></tr>`;
   }
 
   let lastOrderNo = null;
@@ -270,7 +313,7 @@ function renderLineRows(lines) {
     const showOrderInfo = line.order_no !== lastOrderNo;
     lastOrderNo = line.order_no;
     // 退貨列的數量與金額是扣項，單價維持正數（那是退回的商品單價，不是負的價格）。
-    const isReturn = line.type === 'sale_return';
+    const isReturn = line.type === 'sale_return' || line.type === 'purchase_return';
     const qty = isReturn ? toDeduction(line.qty) : line.qty;
     const subtotal = isReturn ? toDeduction(line.subtotal) : line.subtotal;
     const orderNo = showOrderInfo
@@ -358,6 +401,10 @@ async function preparePrintAndPrint(mode, partnerIds, button) {
 
 function setupEventListeners() {
   btnSearch.addEventListener('click', searchStatements);
+
+  partnerTypeTabs.forEach(btn => {
+    btn.addEventListener('click', () => selectPartnerType(btn.getAttribute('data-type')));
+  });
 
   tabsEl.addEventListener('click', event => {
     const label = event.target.closest('.tab-label');

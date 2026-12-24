@@ -1,5 +1,5 @@
 import { sb } from './supabase.js';
-import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable, RETURN_TYPE_BADGES } from './ui.js';
+import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable, setActiveTab, RETURN_TYPE_BADGES } from './ui.js';
 import { requireAuth } from './auth.js';
 import { PAGE_SIZE, formatCurrency, formatDate, dateRange, debounce, totalPages, escapeHtml, toDateInputValue, orderSearchLink, round2, toDeduction, clamp } from './utils.js';
 import { MOVEMENT_PAGE_SIZE, fetchProductCostSummary, fetchProductMovementPage } from './inventory-cost.js';
@@ -16,11 +16,7 @@ const VIEW_SOURCES = { all: 'stock_view', 'low-stock': 'low_stock_view' };
 function selectView(view) {
   currentView = view;
 
-  document.querySelectorAll('.tab-btn').forEach(btn => {
-    const isTarget = btn.getAttribute('data-view') === view;
-    btn.classList.toggle('active', isTarget);
-    btn.setAttribute('aria-selected', String(isTarget));
-  });
+  setActiveTab('data-view', view);
 }
 
 function applyProductFilters(query, keyword) {

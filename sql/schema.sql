@@ -213,7 +213,7 @@ create index idx_orders_status_type_date
 -- 單據分配總額驗證與收款彙總
 create index idx_payment_orders_order_amount
   on payment_orders (order_id) include (amount);
--- 同時涵蓋 sale_return：statement_line_view 的條件是 type in ('sale','sale_return')，
+-- 同時涵蓋 sale_return：對帳單查客戶明細的條件是 type in ('sale','sale_return')，
 -- partial index 的 where 必須蘊含查詢條件才用得上，只寫 type = 'sale' 對帳單會退回掃全表。
 create index idx_orders_sale_confirmed
   on orders (partner_id, order_date desc)
@@ -492,7 +492,8 @@ left join allocated al on al.partner_id = p.id
 where p.type = 'customer';
 
 -- ----------------------------------------
--- 對帳單明細（一行 = 一筆出貨明細；銷貨退回的明細 qty、subtotal 為負數）
+-- 對帳單明細（一行 = 一筆出貨或進貨明細；退貨的明細 qty、subtotal 為負數）
+-- 出貨與進貨同在這支 view（patch-034）：讀取時必須限定 type 或 order_id，否則應收應付會加在一起。
 -- type 追加在尾端（create or replace view 只能追加欄位），供前端標「退貨」。
 -- statement_summary 直接加總 subtotal，帶號之後退貨自然抵掉出貨，不必另外判斷。
 -- ----------------------------------------
@@ -512,7 +513,8 @@ select
 from orders o
 join order_items oi on oi.order_id = o.id
 join products pr    on pr.id = oi.product_id
-where o.type in ('sale', 'sale_return') and o.status = 'confirmed';
+where o.type in ('sale', 'sale_return', 'purchase', 'purchase_return')
+  and o.status = 'confirmed';
 
 -- ----------------------------------------
 -- 進出貨明細基底（含成本快照 unit_cost，供報表加總出貨成本）
@@ -2398,15 +2400,17 @@ as $$
 $$;
 
 -- ----------------------------------------
--- 對帳單彙總：期間內有出貨或收款的客戶，各自的期前餘額與本期發生額
+-- 對帳單彙總：期間內有單據或收付款的往來對象，各自的期前餘額與本期發生額
+-- p_partner_type（patch-034）：'supplier' 時改算進貨單與付款＝應付，回傳欄位名稱沿用。
 -- 口徑與明細頁一致：金額取 statement_line_view.subtotal（明細小計、不含整單折讓與稅），
 -- 刻意與 partner_balance_view 的 order_total（含折讓、含稅）不同——對帳單自成一套口徑。
 -- 動這裡前先確認是否要連 statement_line_view 一起改，否則左欄合計會與右欄明細對不起來。
--- 只回「有出貨或有收款」的客戶：期前有往來但本期無異動者不列入對帳單。
+-- 只回「有單據或有收付款」的對象：期前有往來但本期無異動者不列入對帳單。
 -- ----------------------------------------
 create or replace function statement_summary(
   p_from date,
-  p_to date
+  p_to date,
+  p_partner_type text default 'customer'
 ) returns table (
   id uuid,
   partner_no text,
@@ -2424,9 +2428,16 @@ language sql
 stable
 security invoker
 as $$
-  with cur_sales as (
-    select partner_id, sum(subtotal)::numeric(12,2) as amount
+  with lines as (
+    select partner_id, order_date, subtotal
     from statement_line_view
+    where type = any (case when p_partner_type = 'supplier'
+                           then array['purchase', 'purchase_return']
+                           else array['sale', 'sale_return'] end)
+  ),
+  cur_sales as (
+    select partner_id, sum(subtotal)::numeric(12,2) as amount
+    from lines
     where order_date between p_from and p_to
     group by partner_id
   ),
@@ -2438,7 +2449,7 @@ as $$
   ),
   prev_sales as (
     select partner_id, sum(subtotal)::numeric(12,2) as amount
-    from statement_line_view
+    from lines
     where order_date < p_from
     group by partner_id
   ),
@@ -2448,7 +2459,7 @@ as $$
     where payment_date < p_from
     group by partner_id
   ),
-  -- 期間內有出貨或有收款者才算「有對帳單」；期前有往來但本期無異動的不列入。
+  -- 期間內有單據或有收付款者才算「有對帳單」；期前有往來但本期無異動的不列入。
   active as (
     select partner_id from cur_sales
     union
@@ -2473,8 +2484,8 @@ as $$
   left join cur_paid   cp on cp.partner_id = p.id
   left join prev_sales ps on ps.partner_id = p.id
   left join prev_paid  pp on pp.partner_id = p.id
-  -- payments 收付款同表（patch-027），cur_paid 會帶進付過款的供應商，必須只留客戶。
-  where p.type = 'customer';
+  -- payments 收付款同表（patch-027），必須以往來對象類型分開，否則收款與付款會混列。
+  where p.type = p_partner_type;
 $$;
 
 

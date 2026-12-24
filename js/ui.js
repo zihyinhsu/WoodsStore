@@ -177,6 +177,16 @@ export const RETURN_TYPE_BADGES = {
   'purchase_return': '<span class="badge badge-orange-red">進貨退出</span>'
 };
 
+// 頁內分頁鈕（.tab-btn）的選取狀態：視覺 class 與 aria-selected 必須一起換。
+// attr 是用來識別分頁的 data 屬性名稱（各頁不同：data-view、data-type、data-dir）。
+export function setActiveTab(attr, value) {
+  document.querySelectorAll(`.tab-btn[${attr}]`).forEach(btn => {
+    const isTarget = btn.getAttribute(attr) === value;
+    btn.classList.toggle('active', isTarget);
+    btn.setAttribute('aria-selected', String(isTarget));
+  });
+}
+
 export function showToast(message, type = 'info') {
   let container = document.querySelector('.toast-container');
   if (!container) {
