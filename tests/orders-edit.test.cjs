@@ -217,6 +217,7 @@ const fieldState = async page => ({
     total_amount: 176, discount: 0, tax: 0, payment_status: null, paid_amount: 0,
     parent_order_id: null, group_root_no: null, group_size: 1, note: '', return_count: 0
   };
+  let productActive = true;
   const draftSaves = [];
   await page.route('**/rest/v1/**', route => {
     const req = route.request();
@@ -236,7 +237,10 @@ const fieldState = async page => ({
       // 查可接續原單時會帶 partner_id，草稿本身不該出現在候選裡
       if (name === 'order_search_view') return json(url.searchParams.has('partner_id') ? [] : [DRAFT]);
       if (name === 'order_items') return json([{ id: 'i-1', order_id: 'ord-d1', product_id: 'pr-1', qty: -2, unit_price: 88, discount: 0, subtotal: 176 }]);
-      if (name === 'stock_view') return json([PRODUCT]);
+      if (name === 'stock_view') {
+        const activeOnly = url.searchParams.has('is_active');
+        return json(activeOnly && !productActive ? [] : [{ ...PRODUCT, is_active: productActive }]);
+      }
       if (name === 'partners') return json([{ id: 'p-1', name: '測試客戶', type: 'customer' }]);
     }
     return route.fallback();
@@ -258,6 +262,19 @@ const fieldState = async page => ({
   await page.waitForTimeout(800);
   r.check('儲存草稿保留原單價並更新數量', draftSaves.map(b => b.p_items),
     [[{ product_id: 'pr-1', qty: 3, unit_price: 88, discount: 0 }]]);
+
+  // 草稿商品已停用：仍要選得到，才能照原樣儲存
+  productActive = false;
+  await goto(page, 'orders.html?view=flat');
+  await page.locator('tr.clickable-row .btn-edit').first().click();
+  await page.locator('#order-modal-title', { hasText: '編輯草稿' }).waitFor();
+  const productSelect = page.locator('#order-lines .line-product').first();
+  r.check('停用商品仍為選取狀態', await productSelect.inputValue(), 'pr-1');
+  r.truthy('停用商品有標示', (await productSelect.locator('option:checked').innerText()).includes('已停用'));
+  await page.click('#btn-save-draft');
+  await page.waitForTimeout(800);
+  r.check('含停用商品的草稿可儲存', draftSaves.at(-1).p_items,
+    [{ product_id: 'pr-1', qty: 2, unit_price: 88, discount: 0 }]);
 
   r.finish(errors, blockedWrites);
   await browser.close();

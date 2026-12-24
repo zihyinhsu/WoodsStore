@@ -841,7 +841,9 @@ function applyPriceMode() {
   document.querySelectorAll('#order-lines .line-price').forEach(input => { input.readOnly = isSale; });
 }
 
-function addLineItem() {
+// extraProduct：編輯既有單據時，明細商品可能已停用而不在 productsCache，要補進選項才選得到。
+function addLineItem(extraProduct = null) {
+  const products = extraProduct ? [extraProduct, ...productsCache] : productsCache;
   const container = document.getElementById('order-lines');
   const rowId = Date.now().toString();
   
@@ -852,7 +854,7 @@ function addLineItem() {
   row.innerHTML = `
     <select class="form-control line-product" required>
       <option value="">選擇商品...</option>
-      ${productsCache.map(p => `<option value="${escapeHtml(p.id)}" data-cost="${escapeHtml(p.cost)}" data-price="${escapeHtml(p.price)}" data-stock="${escapeHtml(p.stock_qty)}" data-spec="${escapeHtml(p.spec || '')}" data-unit="${escapeHtml(p.unit || '')}">${escapeHtml(p.name)} (庫存: ${escapeHtml(p.stock_qty)})</option>`).join('')}
+      ${products.map(p => `<option value="${escapeHtml(p.id)}" data-cost="${escapeHtml(p.cost)}" data-price="${escapeHtml(p.price)}" data-stock="${escapeHtml(p.stock_qty)}" data-spec="${escapeHtml(p.spec || '')}" data-unit="${escapeHtml(p.unit || '')}">${escapeHtml(p.name)}${p.is_active ? '' : '（已停用）'} (庫存: ${escapeHtml(p.stock_qty)})</option>`).join('')}
     </select>
     <div class="line-spec-unit text-muted" style="font-size: 0.9rem; padding: 0.5rem;">-</div>
     <input type="number" class="form-control line-qty" min="0.01" step="0.01" value="1" required>
@@ -873,7 +875,7 @@ function addLineItem() {
   
   productSelect.addEventListener('change', (e) => {
     const option = e.target.selectedOptions[0];
-    if (!option.value) {
+    if (!option?.value) {
       row.querySelector('.line-spec-unit').textContent = '-';
       return;
     }
@@ -978,6 +980,16 @@ async function openEditOrder(orderId) {
       .eq('order_id', orderId);
     if (error) throw error;
 
+    const activeIds = new Set(productsCache.map(p => p.id));
+    const missingIds = [...new Set(items.map(i => i.product_id))].filter(id => !activeIds.has(id));
+    const missingProducts = new Map();
+    if (missingIds.length > 0) {
+      const { data: products, error: productsError } = await sb
+        .from('stock_view').select('*').in('id', missingIds);
+      if (productsError) throw productsError;
+      products.forEach(p => missingProducts.set(p.id, p));
+    }
+
     editingOrderId = orderId;
     editingOrderStatus = order.status;
 
@@ -1001,7 +1013,7 @@ async function openEditOrder(orderId) {
     setParentLocked(order);
 
     items.forEach(item => {
-      addLineItem();
+      addLineItem(missingProducts.get(item.product_id));
       const row = document.getElementById('order-lines').lastElementChild;
       row.querySelector('.line-product').value = item.product_id;
       row.querySelector('.line-product').dispatchEvent(new Event('change'));
@@ -1221,7 +1233,7 @@ function setupEventListeners() {
   // 原單必須同對象（guard_order_parent），換對象後原本選的原單已不成立。
   document.getElementById('order-partner').addEventListener('change', () => loadParentOptions());
 
-  document.getElementById('btn-add-line').addEventListener('click', addLineItem);
+  document.getElementById('btn-add-line').addEventListener('click', () => addLineItem());
   
   ['order-discount', 'order-tax'].forEach(id => {
     document.getElementById(id).addEventListener('input', calculateTotal);

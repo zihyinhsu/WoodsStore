@@ -262,6 +262,21 @@ const visibleSections = page => page.locator('.statement-section')
   await page.waitForTimeout(500);
   r.truthy('過期回應不影響新對帳單', (await activeRows.first().innerText()).includes('NEW'));
 
+  // 單次回傳被截斷時，以單據為界續查，不重複也不遺漏
+  const cursors = [];
+  lineHandler = route => {
+    const cursor = new URL(route.request().url()).searchParams.get('or');
+    cursors.push(cursor);
+    return cursor
+      ? jsonRoute(route, [makeLine('PO-2', '乙'), makeLine('PO-2', '丙')], { 'content-range': '0-1/2' })
+      : jsonRoute(route, [makeLine('PO-1', '甲'), makeLine('PO-2', '乙')], { 'content-range': '0-1/3' });
+  };
+  await research();
+  await page.waitForTimeout(500);
+  r.check('截斷時補齊明細', await activeRows.locator('td:nth-child(3)').allInnerTexts(), ['甲', '乙', '丙']);
+  r.check('從不完整的單據續查', cursors,
+    [null, '(order_date.gt.2026-11-01,and(order_date.eq.2026-11-01,order_no.gte."PO-2"))']);
+
   // 明細載入失敗就不送印；這段的 console error 是預期內的
   const errorsBefore = errors.length;
   lineHandler = route => route.fulfill({
