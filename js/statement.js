@@ -1,11 +1,13 @@
 import { showToast, setActiveTab } from './ui.js';
 import { requireAuth } from './auth.js';
 import { fetchStatementSummary, fetchStatementLines } from './statement-data.js';
-import { formatCurrency, formatDate, escapeHtml, dateRange, round2, toDeduction } from './utils.js';
+import { formatCurrency, formatDate, escapeHtml, dateRange, round2, toDeduction, debounce } from './utils.js';
 
 // DOM Elements
 const dateFrom = document.getElementById('statement-date-from');
 const dateTo = document.getElementById('statement-date-to');
+const keywordInput = document.getElementById('statement-keyword');
+const keywordLabel = document.getElementById('statement-keyword-label');
 const btnSearch = document.getElementById('btn-search');
 const btnPrintSelected = document.getElementById('btn-print-selected');
 const btnPrintAll = document.getElementById('btn-print-all');
@@ -43,7 +45,9 @@ const terms = () => PARTNER_TYPES[partnerType];
 
 let activePartnerId = null;
 let selectedIds = new Set();
-let partnerCount = 0;
+// 符合搜尋關鍵字的對象。全選、已選數量與列印都只作用在這些對象上，
+// 否則搜到一家按列印，會把畫面上看不到的其他家也印出來。
+let visibleIds = new Set();
 
 // 明細改按需載入：彙總（含期間）先存起來，切到某客戶或要列印時才依這些查明細。
 let currentCustomers = [];
@@ -116,6 +120,9 @@ function selectPartnerType(next) {
   partnerType = next;
 
   setActiveTab('data-type', partnerType);
+  // 日期保留、關鍵字清掉：客戶名稱拿來搜供應商只會查無結果
+  keywordInput.value = '';
+  keywordLabel.textContent = `搜尋${terms().partner}`;
   tabsEl.setAttribute('aria-label', `${terms().partner}對帳單`);
   renderEmpty(`請選擇日期區間後按「查詢」，系統會列出該期間有對帳單的${terms().partner}。`);
   searchStatements();
@@ -125,7 +132,7 @@ function renderEmpty(message) {
   currentCustomers = [];
   activePartnerId = null;
   selectedIds = new Set();
-  partnerCount = 0;
+  visibleIds = new Set();
   tabsEl.innerHTML = '';
   statementArea.innerHTML = '';
   toolbarEl.hidden = true;
@@ -137,10 +144,6 @@ function renderEmpty(message) {
 }
 
 function renderStatements(customers, from, to) {
-  hintEl.hidden = true;
-  toolbarEl.hidden = false;
-
-  partnerCount = customers.length;
   selectedIds = new Set(customers.map(c => c.partner.id));
 
   tabsEl.innerHTML = customers.map((customer, index) => {
@@ -179,12 +182,36 @@ function renderStatements(customers, from, to) {
   ).join('');
 
   activePartnerId = customers[0].partner.id;
-  btnPrintAll.disabled = false;
+  // 顯示哪些對象、載入第一位的明細都交給篩選處理；其餘對象切到時才載入。
+  applyKeyword();
+}
+
+// 只篩已查回的清單，不重打 RPC。勾選狀態保留，清掉關鍵字後原本取消勾選的仍是取消。
+function applyKeyword() {
+  if (currentCustomers.length === 0) return;
+
+  const keyword = keywordInput.value.trim().toLowerCase();
+  const matched = currentCustomers.filter(({ partner }) =>
+    [partner.name, partner.partner_no, partner.tax_id]
+      .some(field => (field || '').toLowerCase().includes(keyword)));
+  visibleIds = new Set(matched.map(c => c.partner.id));
+
+  tabsEl.querySelectorAll('.statement-tab').forEach(tab => {
+    tab.hidden = !visibleIds.has(tab.dataset.partnerId);
+  });
+
+  const hasMatch = visibleIds.size > 0;
+  toolbarEl.hidden = !hasMatch;
+  hintEl.hidden = hasMatch;
+  hintEl.textContent = hasMatch ? '' : `找不到符合「${keywordInput.value.trim()}」的${terms().partner}。`;
+  btnPrintAll.disabled = !hasMatch;
   syncSelectionUI();
 
-  // 第一位客戶預設就在畫面上，立刻載入其明細；其餘客戶切到時才載入。
-  loadLines(activePartnerId);
+  // 正在看的對象仍在結果內就不跳走，否則改看第一筆；沒有結果時不顯示任何對帳單。
+  selectPartner(visibleIds.has(activePartnerId) ? activePartnerId : matched[0]?.partner.id ?? null);
 }
+
+const visibleSelectedIds = () => [...visibleIds].filter(id => selectedIds.has(id));
 
 // 載入單一客戶的明細並填入其 section。已載入過的直接略過，避免重複切換時重撈。
 async function loadLines(partnerId) {
@@ -207,7 +234,8 @@ async function loadLines(partnerId) {
 }
 
 function syncSelectionUI() {
-  const count = selectedIds.size;
+  const count = visibleSelectedIds().length;
+  const partnerCount = visibleIds.size;
 
   btnPrintSelected.disabled = count === 0;
   btnPrintSelected.textContent = count > 0 ? `列印選取（${count}）` : '列印選取';
@@ -224,11 +252,11 @@ function toggleSelection(partnerId, isSelected) {
 }
 
 function toggleSelectAll(isSelected) {
-  const checkboxes = tabsEl.querySelectorAll('.tab-check');
-  selectedIds = isSelected
-    ? new Set([...checkboxes].map(cb => cb.dataset.partnerId))
-    : new Set();
-  checkboxes.forEach(cb => { cb.checked = isSelected; });
+  tabsEl.querySelectorAll('.statement-tab:not([hidden]) .tab-check').forEach(cb => {
+    cb.checked = isSelected;
+    if (isSelected) selectedIds.add(cb.dataset.partnerId);
+    else selectedIds.delete(cb.dataset.partnerId);
+  });
   syncSelectionUI();
 }
 
@@ -351,17 +379,18 @@ function selectPartner(partnerId) {
   });
 
   // 不 await：切換要即時，明細載入完成後會自行填入該 section。
-  loadLines(partnerId);
+  if (partnerId) loadLines(partnerId);
 }
 
-function applySelectionToSections() {
+function markSectionsToPrint(partnerIds) {
+  const ids = new Set(partnerIds);
   statementArea.querySelectorAll('.statement-section').forEach(section => {
-    section.classList.toggle('is-selected', selectedIds.has(section.dataset.partnerId));
+    section.classList.toggle('is-selected', ids.has(section.dataset.partnerId));
   });
 }
 
-function printWithMode(mode) {
-  document.body.classList.add(mode);
+function printMarkedSections() {
+  document.body.classList.add('print-selected');
 
   // 不依賴 afterprint：部分瀏覽器在取消列印時不會觸發，
   // class 殘留會讓畫面卡在列印模式。
@@ -369,7 +398,7 @@ function printWithMode(mode) {
   const cleanup = () => {
     if (done) return;
     done = true;
-    document.body.classList.remove(mode);
+    document.body.classList.remove('print-selected');
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);
@@ -382,14 +411,14 @@ function printWithMode(mode) {
 }
 
 // 列印要輸出完整明細，但明細是按需載入的——先把目標客戶中「從沒點開過」的補撈進 DOM 再送印。
-async function preparePrintAndPrint(mode, partnerIds, button) {
+async function preparePrintAndPrint(partnerIds, button) {
   const previousText = button.textContent;
   button.disabled = true;
   button.textContent = '準備中...';
   try {
     await Promise.all(partnerIds.map(id => loadLines(id)));
-    if (mode === 'print-selected') applySelectionToSections();
-    printWithMode(mode);
+    markSectionsToPrint(partnerIds);
+    printMarkedSections();
   } catch (error) {
     console.error('Error preparing print:', error);
     showToast('準備列印失敗: ' + error.message, 'error');
@@ -401,6 +430,7 @@ async function preparePrintAndPrint(mode, partnerIds, button) {
 
 function setupEventListeners() {
   btnSearch.addEventListener('click', searchStatements);
+  keywordInput.addEventListener('input', debounce(applyKeyword, 200));
 
   partnerTypeTabs.forEach(btn => {
     btn.addEventListener('click', () => selectPartnerType(btn.getAttribute('data-type')));
@@ -418,15 +448,16 @@ function setupEventListeners() {
 
   // 用 click 而非 change：半選（indeterminate）狀態下要能一次全選，
   // 只讀 checked 會讓「半選時點一下」的結果不符直覺。
-  selectAllEl.addEventListener('click', () => toggleSelectAll(selectedIds.size < partnerCount));
+  selectAllEl.addEventListener('click', () => toggleSelectAll(visibleSelectedIds().length < visibleIds.size));
 
   btnPrintSelected.addEventListener('click', () => {
-    if (selectedIds.size === 0) return;
-    preparePrintAndPrint('print-selected', [...selectedIds], btnPrintSelected);
+    const ids = visibleSelectedIds();
+    if (ids.length === 0) return;
+    preparePrintAndPrint(ids, btnPrintSelected);
   });
 
   btnPrintAll.addEventListener('click', () =>
-    preparePrintAndPrint('print-all', currentCustomers.map(c => c.partner.id), btnPrintAll));
+    preparePrintAndPrint([...visibleIds], btnPrintAll));
 }
 
 requireAuth(init);

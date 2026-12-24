@@ -66,7 +66,10 @@ const visibleSections = page => page.locator('.statement-section')
   r.check('列印選取只輸出勾選者', await visibleSections(page), selected);
   await page.evaluate(() => document.body.classList.remove('print-selected'));
 
-  await page.evaluate(() => document.body.classList.add('print-all'));
+  await page.evaluate(() => {
+    document.querySelectorAll('.statement-section').forEach(s => s.classList.add('is-selected'));
+    document.body.classList.add('print-selected');
+  });
   r.check('列印全部輸出所有客戶', await visibleSections(page), sections);
   r.check('列印時隱藏 tabs', await page.locator('#statement-tabs').evaluate(e => getComputedStyle(e).display), 'none');
 
@@ -79,7 +82,7 @@ const visibleSections = page => page.locator('.statement-section')
       .evaluate(e => Math.round(e.getBoundingClientRect().width)), 380);
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  await page.evaluate(() => document.body.classList.remove('print-all'));
+  await page.evaluate(() => document.body.classList.remove('print-selected'));
   await page.emulateMedia({ media: 'screen' });
 
   // 全選框：半選 -> 全選 -> 全不選 -> 全選
@@ -108,10 +111,10 @@ const visibleSections = page => page.locator('.statement-section')
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(type !== 'supplier' ? [] : [{
-        id: 's-1', partner_no: 'S001', name: '測試名稱很長很長的供應商股份有限公司', tax_id: '', phone: '', address: '',
+      body: JSON.stringify(type !== 'supplier' ? [] : Array.from({ length: 20 }, (_, i) => ({
+        id: `s-${i + 1}`, partner_no: `S${i + 1}`, name: '測試名稱很長很長的供應商股份有限公司', tax_id: '', phone: '', address: '',
         prev_balance: 200, prev_paid: 50, current_sales: 700, current_paid: 300, total_balance: 1260984.25
-      }])
+      })))
     });
   });
   await page.route('**/rest/v1/statement_line_view**', route => {
@@ -135,6 +138,29 @@ const visibleSections = page => page.locator('.statement-section')
   r.check('明細只查進貨與進貨退出', lineQueries, ['in.(purchase,purchase_return)']);
   r.truthy('長名稱不會把金額擠出框外', await page.locator('.statement-tab').first().evaluate(tab =>
     tab.querySelector('.tab-balance').getBoundingClientRect().right <= tab.getBoundingClientRect().right));
+  // 左欄與右側對帳單等高，超出的在清單內捲動
+  const bottomDiff = () => page.evaluate(() => {
+    const bottom = sel => document.querySelector(sel).getBoundingClientRect().bottom;
+    return Math.abs(Math.round(bottom('#statement-tabs') - bottom('.statement-section.is-active .statement-preview')));
+  });
+  r.truthy('對象多時清單自身可捲動',
+    await page.locator('#statement-tabs').evaluate(el => el.scrollHeight > el.clientHeight));
+  r.check('清單與對帳單底部對齊', await bottomDiff(), 0);
+  await page.evaluate(() => {
+    const spacer = document.createElement('div');
+    spacer.id = 'spacer';
+    spacer.style.height = '150px';
+    document.querySelector('.statement-section.is-active .statement-preview').append(spacer);
+  });
+  r.check('對帳單變長時清單跟著變長', await bottomDiff(), 0);
+  await page.evaluate(() => document.getElementById('spacer').remove());
+  await page.setViewportSize({ width: 390, height: 800 });
+  r.truthy('手機版清單仍有高度',
+    await page.locator('#statement-tabs').evaluate(el => el.clientHeight > 100 && el.clientHeight <= 320));
+  r.truthy('手機版清單不蓋到對帳單', await page.evaluate(() =>
+    document.querySelector('#statement-tabs').getBoundingClientRect().bottom
+      <= document.querySelector('#statement-area').getBoundingClientRect().top));
+  await page.setViewportSize({ width: 1280, height: 720 });
   const slip = page.locator('.statement-section.is-active');
   r.check('標題為應付帳款', await slip.locator('.statement-header h2').innerText(), '應付帳款明細表');
   r.check('合計區用應付用語', (await slip.locator('.totals-table th').allInnerTexts()).map(t => t.trim()),
@@ -147,6 +173,37 @@ const visibleSections = page => page.locator('.statement-section')
   await page.emulateMedia({ media: 'print' });
   r.truthy('列印時隱藏對象分頁', await page.locator('.tabs').isHidden());
   await page.emulateMedia({ media: 'screen' });
+
+  // 搜尋：篩選後的全選、數量與列印都只算看得到的對象
+  await page.evaluate(() => {
+    window.print = () => {
+      window.printed = [...document.querySelectorAll('.statement-section.is-selected')].map(s => s.dataset.partnerId);
+    };
+  });
+  const visibleTabs = page.locator('.statement-tab:not([hidden])');
+  await visibleTabs.first().locator('.checkbox').click();
+  await page.fill('#statement-keyword', 's20');
+  await page.waitForTimeout(500);
+  r.check('依編號搜尋（不分大小寫）', await visibleTabs.count(), 1);
+  r.check('搜尋後預覽切到符合的對象',
+    await page.locator('.statement-section.is-active').getAttribute('data-partner-id'), 's-20');
+  r.check('已選數量只算搜尋結果', await page.innerText('#select-count'), '已選 1 / 1 家');
+  await page.click('#btn-print-all');
+  await page.waitForTimeout(500);
+  r.check('列印全部只印搜尋結果', await page.evaluate(() => window.printed), ['s-20']);
+  await page.click('#btn-print-selected');
+  await page.waitForTimeout(500);
+  r.check('列印選取只印搜尋結果', await page.evaluate(() => window.printed), ['s-20']);
+
+  await page.fill('#statement-keyword', '不存在的名稱');
+  await page.waitForTimeout(500);
+  r.truthy('搜尋不到時顯示提示', (await page.innerText('#statement-hint')).includes('找不到符合'));
+  r.check('搜尋不到時不顯示對帳單', await visibleSections(page), 0);
+  r.truthy('搜尋不到時停用列印', await page.isDisabled('#btn-print-all') && await page.isDisabled('#btn-print-selected'));
+
+  await page.fill('#statement-keyword', '');
+  await page.waitForTimeout(500);
+  r.check('清除搜尋後保留原本的勾選', await page.innerText('#select-count'), '已選 19 / 20 家');
 
   // 切回客戶：查無資料時不可殘留供應商的對帳單
   await page.click('.tab-btn[data-type="customer"]');

@@ -24,6 +24,10 @@
       padding-top: 0.75rem;
       padding-bottom: 0.75rem;
     }
+    .statement-controls .statement-search {
+      flex: 1 1 180px;
+      max-width: 320px;
+    }
     .statement-hint {
       color: var(--text-muted, #718096);
       margin-bottom: 1rem;
@@ -34,18 +38,29 @@
       gap: 1.5rem;
       align-items: start;
     }
-    /* 左欄客戶清單置頂常駐，右欄預覽很長時仍看得到清單與勾選 */
+    /* 左欄與右側對帳單等高：contain: size 讓清單內容不參與列高計算，列高只由右欄決定，
+       左欄再拉伸到同高，右欄明細載入後變長時會自動跟著長。 */
     .statement-sidebar {
+      align-self: stretch;
+      contain: size;
+    }
+    /* 對象少、右欄很長時清單置頂常駐，捲動後仍看得到清單與勾選 */
+    .statement-sidebar-inner {
       position: sticky;
       top: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      max-height: 100%;
     }
     .statement-tabs {
       display: flex;
       flex-direction: column;
       gap: 0.5rem;
-      /* 客戶多時由清單自身捲動，不把整頁往下撐長 */
-      max-height: calc(100vh - 12rem);
+      /* 對象多時由清單自身捲動，不把整頁往下撐長；min-height: 0 才肯縮到內容高以下 */
+      min-height: 0;
       overflow-y: auto;
+      /* 捲軸與外框之間留空隙，不貼住金額 */
+      padding-right: 0.5rem;
     }
     .statement-toolbar {
       display: flex;
@@ -83,6 +98,10 @@
       color: var(--text-main);
       font: inherit;
       transition: background-color var(--transition), border-color var(--transition);
+    }
+    /* 被搜尋濾掉的對象：上面的 display: flex 會蓋過瀏覽器對 hidden 的預設，要明寫 */
+    .statement-tab[hidden] {
+      display: none;
     }
     .statement-tab:hover {
       background: var(--bg-page);
@@ -237,8 +256,13 @@
       .statement-layout {
         grid-template-columns: minmax(0, 1fr);
       }
+      /* 單欄堆疊時左右不並排，沒有等高可言，改回依內容高 */
       .statement-sidebar {
+        contain: none;
+      }
+      .statement-sidebar-inner {
         position: static;
+        max-height: none;
       }
       .statement-tabs {
         max-height: 40vh;
@@ -290,15 +314,7 @@
       .statement-table-scroll {
         overflow-x: visible;
       }
-      /* 列印全部：顯示所有客戶，每位客戶各自分頁 */
-      body.print-all .statement-section {
-        display: block !important;
-      }
-      body.print-all .statement-section + .statement-section {
-        break-before: page;
-        page-break-before: always;
-      }
-      /* 列印勾選客戶：只輸出被勾選的，且各自分頁 */
+      /* 列印選取與列印全部共用：只輸出這次要印的對象（is-selected），且各自分頁 */
       body.print-selected .statement-section {
         display: none !important;
       }
@@ -381,6 +397,10 @@
         <label for="statement-date-to">結束日期</label>
         <input type="date" id="statement-date-to" class="form-control">
       </div>
+      <div class="form-group statement-search">
+        <label for="statement-keyword" id="statement-keyword-label">搜尋客戶</label>
+        <input type="search" id="statement-keyword" class="form-control" placeholder="名稱／編號／統編" autocomplete="off">
+      </div>
       <button class="btn btn-primary" id="btn-search">查詢</button>
       <button class="btn btn-outline" id="btn-print-selected" disabled>列印選取</button>
       <button class="btn btn-outline" id="btn-print-all" disabled>列印全部</button>
@@ -390,6 +410,7 @@
 
     <div class="statement-layout">
       <aside class="statement-sidebar">
+        <div class="statement-sidebar-inner">
         <div id="statement-toolbar" class="statement-toolbar" hidden>
           <label class="select-all-label checkbox">
             <input type="checkbox" id="select-all">
@@ -402,6 +423,7 @@
         </div>
 
         <div id="statement-tabs" class="statement-tabs" role="tablist" aria-label="客戶對帳單"></div>
+        </div>
       </aside>
 
       <div id="statement-area" class="statement-detail"></div>
