@@ -73,6 +73,16 @@ const fieldState = async page => ({
   r.check('新增模式可選類型', create.typeDisabled, false);
   r.check('新增模式無唯讀提示', create.hintVisible, false);
 
+  // 出貨單看得到單價但不能改，切到進貨單才可編輯
+  const linePrice = page.locator('#order-lines .line-price').first();
+  r.check('出貨單顯示單價', await linePrice.isVisible(), true);
+  r.check('出貨單單價唯讀', await linePrice.isEditable(), false);
+  r.check('出貨單仍隱藏折扣', await page.locator('#order-lines .line-discount').first().isVisible(), false);
+  await page.selectOption('#order-type', 'purchase');
+  r.check('進貨單單價可編輯', await linePrice.isEditable(), true);
+  await page.selectOption('#order-type', 'sale');
+  r.check('切回出貨單單價恢復唯讀', await linePrice.isEditable(), false);
+
   // 接續單據只適用進貨／出貨；調整單在新增時已藏起，改用 evaluate 直接切值觸發 change。
   const parentVisible = () => page.locator('#order-parent-group').isVisible();
   await page.selectOption('#order-type', 'purchase');
@@ -197,6 +207,57 @@ const fieldState = async page => ({
   } else {
     r.info('略過批次標示驗證', '目前沒有分批（接續原單）的單據');
   }
+
+  // 出貨單草稿：正式庫不保證有草稿，用假資料驗證，寫入由這裡接住、不會送到資料庫。
+  // 草稿單價（88）刻意與商品現售價（100）不同：開啟與儲存都要保留草稿存的單價。
+  const PRODUCT = { id: 'pr-1', name: '測試商品', spec: '白色', unit: '支', stock_qty: 10, cost: 50, price: 100, is_active: true };
+  const DRAFT = {
+    id: 'ord-d1', order_no: 'ORD-D1', type: 'sale', status: 'draft', order_date: '2026-11-01',
+    partner_id: 'p-1', partner_name: '測試客戶', top_item_name: '測試商品', item_count: 1,
+    total_amount: 176, discount: 0, tax: 0, payment_status: null, paid_amount: 0,
+    parent_order_id: null, group_root_no: null, group_size: 1, note: '', return_count: 0
+  };
+  const draftSaves = [];
+  await page.route('**/rest/v1/**', route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const name = url.pathname.split('/rest/v1/')[1];
+    const json = body => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', 'content-range': '0-0/1' },
+      body: JSON.stringify(body)
+    });
+    if (req.method() === 'POST' && name === 'rpc/update_draft_order') {
+      draftSaves.push(JSON.parse(req.postData()));
+      return json(null);
+    }
+    if (req.method() === 'GET') {
+      // 查可接續原單時會帶 partner_id，草稿本身不該出現在候選裡
+      if (name === 'order_search_view') return json(url.searchParams.has('partner_id') ? [] : [DRAFT]);
+      if (name === 'order_items') return json([{ id: 'i-1', order_id: 'ord-d1', product_id: 'pr-1', qty: -2, unit_price: 88, discount: 0, subtotal: 176 }]);
+      if (name === 'stock_view') return json([PRODUCT]);
+      if (name === 'partners') return json([{ id: 'p-1', name: '測試客戶', type: 'customer' }]);
+    }
+    return route.fallback();
+  });
+  await goto(page, 'orders.html?view=flat');
+  await page.locator('tr.clickable-row .btn-edit').first().click();
+  await page.locator('#order-modal-title', { hasText: '編輯草稿' }).waitFor();
+  const draftPrice = page.locator('#order-lines .line-price').first();
+  const draftQty = page.locator('#order-lines .line-qty').first();
+  r.check('出貨單草稿顯示單價', await draftPrice.isVisible(), true);
+  r.check('出貨單草稿單價唯讀', await draftPrice.isEditable(), false);
+  r.check('出貨單草稿帶入存檔單價', await draftPrice.inputValue(), '88');
+  r.check('出貨單草稿數量可編輯', await draftQty.isEditable(), true);
+  await page.click('#btn-add-line');
+  r.check('草稿新加明細單價也唯讀', await page.locator('#order-lines .line-price').last().isEditable(), false);
+  await page.locator('#order-lines .btn-remove-line').last().click();
+  await draftQty.fill('3');
+  await page.click('#btn-save-draft');
+  await page.waitForTimeout(800);
+  r.check('儲存草稿保留原單價並更新數量', draftSaves.map(b => b.p_items),
+    [[{ product_id: 'pr-1', qty: 3, unit_price: 88, discount: 0 }]]);
 
   r.finish(errors, blockedWrites);
   await browser.close();

@@ -834,6 +834,13 @@ function setParentLocked(order) {
     : PARENT_HINT;
 }
 
+// 出貨單的單價一律帶商品售價，只供核對、不開放修改；折扣、小計與總計維持隱藏。
+function applyPriceMode() {
+  const isSale = document.getElementById('order-type').value === 'sale';
+  document.getElementById('order-modal').classList.toggle('hide-prices', isSale);
+  document.querySelectorAll('#order-lines .line-price').forEach(input => { input.readOnly = isSale; });
+}
+
 function addLineItem() {
   const container = document.getElementById('order-lines');
   const rowId = Date.now().toString();
@@ -849,7 +856,7 @@ function addLineItem() {
     </select>
     <div class="line-spec-unit text-muted" style="font-size: 0.9rem; padding: 0.5rem;">-</div>
     <input type="number" class="form-control line-qty" min="0.01" step="0.01" value="1" required>
-    <input type="number" class="form-control line-price price-col" min="0" step="any" value="0" required>
+    <input type="number" class="form-control line-price" min="0" step="any" value="0" required>
     <input type="number" class="form-control line-discount price-col" min="0" max="100" value="0">
     <div class="line-subtotal price-col" style="padding: 0.5rem; font-weight: 500;">NT$ 0</div>
     <button type="button" class="btn btn-outline text-danger btn-remove-line" style="padding: 0.5rem;">✕</button>
@@ -861,6 +868,7 @@ function addLineItem() {
   const productSelect = row.querySelector('.line-product');
   const qtyInput = row.querySelector('.line-qty');
   const priceInput = row.querySelector('.line-price');
+  priceInput.readOnly = document.getElementById('order-type').value === 'sale';
   const discountInput = row.querySelector('.line-discount');
   
   productSelect.addEventListener('change', (e) => {
@@ -983,8 +991,7 @@ async function openEditOrder(orderId) {
     document.getElementById('order-discount').value = order.discount || 0;
     document.getElementById('order-tax').value = order.tax || 0;
 
-    const modal = document.getElementById('order-modal');
-    modal.classList.toggle('hide-prices', order.type === 'sale');
+    applyPriceMode();
 
     updatePartnerDropdown();
     document.getElementById('order-partner').value = order.partner_id || '';
@@ -1191,13 +1198,7 @@ function setupEventListeners() {
     document.getElementById('order-lines').innerHTML = '';
     document.getElementById('order-total-display').textContent = 'NT$ 0';
     
-    const type = document.getElementById('order-type').value;
-    const modal = document.getElementById('order-modal');
-    if (type === 'sale') {
-      modal.classList.add('hide-prices');
-    } else {
-      modal.classList.remove('hide-prices');
-    }
+    applyPriceMode();
     
     updatePartnerDropdown();
     loadParentOptions();
@@ -1206,14 +1207,8 @@ function setupEventListeners() {
     openModal('order-modal');
   });
 
-  document.getElementById('order-type').addEventListener('change', (e) => {
-    const type = e.target.value;
-    const modal = document.getElementById('order-modal');
-    if (type === 'sale') {
-      modal.classList.add('hide-prices');
-    } else {
-      modal.classList.remove('hide-prices');
-    }
+  document.getElementById('order-type').addEventListener('change', () => {
+    applyPriceMode();
     
     updatePartnerDropdown();
     loadParentOptions();

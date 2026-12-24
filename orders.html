@@ -54,7 +54,11 @@
       display: none !important;
     }
     .hide-prices .line-item-row {
-      grid-template-columns: 3fr 1.5fr 1fr auto;
+      grid-template-columns: 3fr 1.5fr 1fr 1.5fr auto;
+    }
+    .line-price:read-only {
+      background: transparent;
+      cursor: default;
     }
     .hide-prices .totals-section {
       display: none !important;
@@ -339,7 +343,7 @@
             <div>商品</div>
             <div>規格/單位</div>
             <div>數量</div>
-            <div class="price-col">單價</div>
+            <div>單價</div>
             <div class="price-col">折扣(%)</div>
             <div class="price-col">小計</div>
             <div></div>
