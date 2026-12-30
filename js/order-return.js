@@ -127,8 +127,18 @@ function renderLineRows(lines) {
   }).join('');
 }
 
+// 依原單明細列加總已退數量。rows 需已排除作廢的退貨單。
+export function sumReturnedQty(rows) {
+  const returnedQty = new Map();
+  for (const row of rows || []) {
+    returnedQty.set(row.return_of_item_id, round2((returnedQty.get(row.return_of_item_id) || 0) + Math.abs(row.qty)));
+  }
+  return returnedQty;
+}
+
+// 回傳是否成功開啟，讓「從新增單據選原單」的流程知道能不能關掉前一個視窗。
 export async function openReturnModal(order) {
-  if (!canReturn(order)) return;
+  if (!canReturn(order)) return false;
 
   try {
     // 已退數量只算有效的退貨單（作廢的不算），與 create_return_order 的上限檢查同一個定義。
@@ -149,10 +159,7 @@ export async function openReturnModal(order) {
     if (returnedRes.error) throw returnedRes.error;
     if (returnOrdersRes.error) throw returnOrdersRes.error;
 
-    const returnedQty = new Map();
-    for (const row of returnedRes.data || []) {
-      returnedQty.set(row.return_of_item_id, round2((returnedQty.get(row.return_of_item_id) || 0) + Math.abs(row.qty)));
-    }
+    const returnedQty = sumReturnedQty(returnedRes.data);
 
     const lines = (itemsRes.data || []).map(item => {
       const original = Math.abs(item.qty);
@@ -162,7 +169,7 @@ export async function openReturnModal(order) {
 
     if (!lines.some(l => l.returnable > 0)) {
       showToast('此單據已全數退貨，沒有可退的數量', 'info');
-      return;
+      return false;
     }
 
     const returnOrders = returnOrdersRes.data || [];
@@ -197,9 +204,11 @@ export async function openReturnModal(order) {
 
     render();
     openModal('return-modal');
+    return true;
   } catch (error) {
     console.error('Error loading order for return:', error);
     showToast('載入退貨資料失敗：' + toErrorMessage(error), 'error');
+    return false;
   }
 }
 

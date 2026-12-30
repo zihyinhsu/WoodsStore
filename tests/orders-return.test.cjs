@@ -125,6 +125,14 @@ function installMocks(page, state) {
       }
       if (name === 'order_items') {
         state.itemQueries.push(url.search);
+        // 新增單據選退貨時，依對象＋商品找原單明細（內嵌 orders 帶單號，與已退數量查詢不同）
+        if ((q.get('select') || '').includes('order_no')) {
+          const [type, partner] = ['orders.type', 'orders.partner_id'].map(k => q.get(k).slice(3));
+          const keyword = ((q.get('products.or') || '').match(/%(.*?)%/) || [])[1] || '';
+          return ok(ITEMS
+            .map(i => ({ ...i, orders: ORDERS.find(o => o.id === i.order_id) }))
+            .filter(i => i.orders.type === type && i.orders.partner_id === partner && i.products.name.includes(keyword)));
+        }
         // 已退數量的查詢：用 orders!inner 內嵌篩選原單，與一般取明細的查詢分開
         if ((q.get('select') || '').includes('orders!inner')) return ok(state.returnedItems);
         return ok(ITEMS.concat(BATCH_ITEMS).filter(i => idsOf('order_id').includes(i.order_id)));
@@ -436,6 +444,53 @@ async function setLine(page, itemId, { qty, price }) {
   r.check('退貨列數量為負', stmtCells[4].trim(), '-3');
   r.check('退貨列單價維持正數', stmtCells[6].trim(), '$100');
   r.check('退貨列金額為負', stmtCells[7].trim().replace('-NT', '-').replace('NT', ''), '-$300');
+
+  // ===== 新增單據直接開退貨單：選對象 → 搜商品 → 選原單 → 退貨視窗 =====
+  await goto(page, ordersUrl);
+  state.createError = null;
+  state.createCalls.length = 0;
+  await page.click('#btn-add-order');
+  await page.selectOption('#order-type', 'sale_return');
+  const sourceRows = page.locator('#return-source-lines tbody tr');
+  r.check('未選對象時提示先選', await textOf(sourceRows), '請先選擇往來對象');
+  r.check('選退貨時隱藏一般明細與儲存鈕',
+    await Promise.all(['#order-lines', '#btn-save-order', '#btn-save-draft', '#order-date'].map(s => page.locator(s).isVisible())),
+    [false, false, false, false]);
+  r.check('銷貨退回只列客戶', await page.locator('#order-partner option').allInnerTexts(), ['請選擇...', '測試客戶']);
+  await page.selectOption('#order-partner', 'p-1');
+  await sourceRows.locator('.btn-pick-source').first().waitFor();
+  r.check('列出該客戶的出貨明細', await sourceRows.count(), 2);
+  r.check('可退數量已扣除退過的', await textOf(sourceRows.nth(0).locator('td').nth(4)), '6 支');
+  await page.fill('#return-source-keyword', '油漆');
+  await page.waitForTimeout(900);
+  r.check('可用商品名稱搜尋', await sourceRows.count(), 1);
+  await sourceRows.locator('.btn-pick-source').click();
+  await page.locator('#return-modal.active').waitFor();
+  r.check('帶入所選原單', await textOf(page.locator('#return-modal-title')), '銷貨退回 - ORD-S1');
+  r.truthy('退貨視窗顯示客戶名稱', (await textOf(page.locator('#return-info'))).includes('測試客戶'));
+  r.check('新增單據視窗已關閉', await page.locator('#order-modal.active').count(), 0);
+  await setLine(page, 'i-2', { qty: 1 });
+  await page.click('#btn-save-return');
+  await page.waitForTimeout(1000);
+  r.check('送出的原單與明細', state.createCalls.map(c => [c.p_original_order_id, c.p_items]),
+    [['ord-s1', [{ item_id: 'i-2', qty: 1, unit_price: 400 }]]]);
+
+  await page.click('#btn-add-order');
+  r.check('重新新增恢復一般畫面', await page.locator('#btn-save-order').isVisible() && !(await page.locator('#return-source').isVisible()), true);
+  await page.selectOption('#order-type', 'purchase_return');
+  r.check('進貨退出只列供應商', await page.locator('#order-partner option').allInnerTexts(), ['請選擇...', '測試供應商']);
+  await page.selectOption('#order-partner', 'p-2');
+  await sourceRows.locator('.btn-pick-source').first().waitFor();
+  r.truthy('進貨退出列出進貨單', (await textOf(sourceRows.first())).includes('ORD-P1'));
+  await page.selectOption('#order-type', 'sale');
+  r.check('切回出貨單恢復明細', await page.locator('#order-lines').isVisible(), true);
+  await page.click('#order-modal .modal-footer .close-btn');
+
+  // 編輯既有退貨單仍走一般畫面（只改備註），不可跳成選原單
+  await rowOf(page, 'rtn-1').locator('.btn-edit').click();
+  await page.locator('#order-modal.active').waitFor();
+  r.check('編輯退貨單不顯示選原單', await page.locator('#return-source').isVisible(), false);
+  r.check('編輯退貨單可儲存備註', await page.locator('#btn-save-order').isVisible(), true);
 
   // ===== 商品進出明細：兩種退貨徽章、方向與金額 =====
   await goto(page, 'products.html');

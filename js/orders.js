@@ -2,6 +2,7 @@ import { sb } from './supabase.js';
 import { showToast, openModal, closeModal, toErrorMessage, bindSubmitOnce, renderPagination, setupResponsiveTable, printSlips, setupPrintSelection, RETURN_TYPE_BADGES } from './ui.js';
 import { requireAuth } from './auth.js';
 import { canReturn, openReturnModal, setupOrderReturn } from './order-return.js';
+import { resetReturnSource, setupReturnSource } from './return-source.js';
 import { toOrderStatusFilter } from './order-status.ts';
 import { PAGE_SIZE, formatCurrency, formatAmount, formatDate, toDateInputValue, dateRange, debounce, totalPages, escapeHtml, itemSummary, round2, sum, groupBy, negativeClass } from './utils.js';
 
@@ -44,6 +45,17 @@ async function init() {
       loadOrders();
       loadProductsCache();
     }
+  });
+  setupReturnSource({
+    context: () => {
+      const partner = document.getElementById('order-partner');
+      return {
+        type: document.getElementById('order-type').value,
+        partnerId: partner.value,
+        partnerName: partner.selectedOptions[0]?.textContent
+      };
+    },
+    onOpened: () => closeModal('order-modal')
   });
 
   // Parse URL parameters
@@ -757,8 +769,8 @@ function updatePartnerDropdown() {
   const select = document.getElementById('order-partner');
   
   let filtered = partnersCache;
-  if (type === 'purchase') filtered = partnersCache.filter(p => p.type === 'supplier');
-  if (type === 'sale') filtered = partnersCache.filter(p => p.type === 'customer');
+  if (type === 'purchase' || type === 'purchase_return') filtered = partnersCache.filter(p => p.type === 'supplier');
+  if (type === 'sale' || type === 'sale_return') filtered = partnersCache.filter(p => p.type === 'customer');
   
   select.innerHTML = '<option value="">請選擇...</option>' + 
     filtered.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
@@ -839,6 +851,14 @@ function applyPriceMode() {
   const isSale = document.getElementById('order-type').value === 'sale';
   document.getElementById('order-modal').classList.toggle('hide-discounts', isSale);
   document.querySelectorAll('#order-lines .line-price').forEach(input => { input.readOnly = isSale; });
+}
+
+// 新增退貨單時不在這裡填明細，改成先選原單（見 return-source.js），選定後由退貨視窗接手。
+// 編輯既有退貨單的備註仍走一般畫面，所以要排除編輯模式。
+function applyReturnMode() {
+  const picking = !editingOrderId && isReturnType(document.getElementById('order-type').value);
+  document.getElementById('order-modal').classList.toggle('picking-return', picking);
+  if (picking) resetReturnSource();
 }
 
 // extraProduct：編輯既有單據時，明細商品可能已停用而不在 productsCache，要補進選項才選得到。
@@ -1004,6 +1024,7 @@ async function openEditOrder(orderId) {
     document.getElementById('order-tax').value = order.tax || 0;
 
     applyPriceMode();
+    applyReturnMode();
 
     updatePartnerDropdown();
     document.getElementById('order-partner').value = order.partner_id || '';
@@ -1073,6 +1094,9 @@ async function saveConfirmedOrderMeta() {
 }
 
 async function saveOrder(status = 'confirmed') {
+  // 退貨單只能經 create_return_order 建立；按鈕已隱藏，這裡是防呆。
+  if (!editingOrderId && isReturnType(document.getElementById('order-type').value)) return;
+
   // 已確認單據的表頭與明細欄位皆為 disabled，僅備註與接續單據可改，
   // 直接走 meta 更新以免誤用整張替換的 RPC。
   if (editingOrderId && editingOrderStatus === 'confirmed') {
@@ -1213,6 +1237,7 @@ function setupEventListeners() {
     applyPriceMode();
     
     updatePartnerDropdown();
+    applyReturnMode();
     loadParentOptions();
     setParentLocked(null);
     addLineItem();
@@ -1230,6 +1255,7 @@ function setupEventListeners() {
     }
     
     updatePartnerDropdown();
+    applyReturnMode();
     loadParentOptions();
     // Update prices for existing lines
     document.querySelectorAll('.line-product').forEach(select => {
@@ -1238,7 +1264,10 @@ function setupEventListeners() {
   });
 
   // 原單必須同對象（guard_order_parent），換對象後原本選的原單已不成立。
-  document.getElementById('order-partner').addEventListener('change', () => loadParentOptions());
+  document.getElementById('order-partner').addEventListener('change', () => {
+    applyReturnMode();
+    loadParentOptions();
+  });
 
   document.getElementById('btn-add-line').addEventListener('click', () => addLineItem());
   

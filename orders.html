@@ -56,6 +56,10 @@
     .hide-discounts .line-item-row {
       grid-template-columns: 3fr 1.5fr 1fr 1.5fr 1.5fr auto;
     }
+    .picking-return .order-entry,
+    #order-modal:not(.picking-return) #return-source {
+      display: none !important;
+    }
     .line-price:read-only {
       background: transparent;
       cursor: default;
@@ -301,12 +305,12 @@
                 <option value="sale">出貨單</option>
                 <option value="purchase">進貨單</option>
                 <option value="adjust">調整單</option>
-                <!-- 退貨單只能經「退貨」按鈕建立；這兩個選項只為了編輯備註時型別能正確顯示，不讓使用者選 -->
-                <option value="sale_return" hidden>銷貨退回單</option>
-                <option value="purchase_return" hidden>進貨退出單</option>
+                <!-- 選退貨單時不填明細，改為先選原單（js/return-source.js） -->
+                <option value="sale_return">銷貨退回單</option>
+                <option value="purchase_return">進貨退出單</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-group order-entry">
               <label>單據日期</label>
               <input type="date" id="order-date" class="form-control" required>
             </div>
@@ -316,7 +320,7 @@
                 <option value="">請選擇...</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-group order-entry">
               <label>備註</label>
               <input type="text" id="order-note" class="form-control">
             </div>
@@ -331,12 +335,33 @@
             </div>
           </div>
 
-          <div class="mb-2 d-flex justify-between align-center">
+          <div id="return-source">
+            <div class="form-group">
+              <label for="return-source-keyword">要退的商品</label>
+              <input type="text" id="return-source-keyword" class="form-control" placeholder="輸入商品名稱或編號，再選擇原單">
+            </div>
+            <table class="detail-table" id="return-source-lines">
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th>單號</th>
+                  <th>商品</th>
+                  <th>單價</th>
+                  <th>可退</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <p id="return-source-hint" class="text-muted" style="font-size: 0.85rem;"></p>
+          </div>
+
+          <div class="mb-2 d-flex justify-between align-center order-entry">
             <h4>單據明細</h4>
             <button type="button" class="btn btn-outline" id="btn-add-line">加入商品</button>
           </div>
           
-          <div class="line-item-row line-item-header">
+          <div class="line-item-row line-item-header order-entry">
             <div>商品</div>
             <div>規格/單位</div>
             <div>數量</div>
@@ -346,11 +371,11 @@
             <div></div>
           </div>
           
-          <div id="order-lines">
+          <div id="order-lines" class="order-entry">
             <!-- Line items will be added here -->
           </div>
 
-          <div class="d-flex justify-between align-center mt-4 pt-3 totals-section" style="border-top: 2px solid var(--border-color);">
+          <div class="d-flex justify-between align-center mt-4 pt-3 totals-section order-entry" style="border-top: 2px solid var(--border-color);">
             <div class="d-flex gap-3 discount-col">
               <div class="form-group mb-0">
                 <label>整單折讓</label>
@@ -370,8 +395,8 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline close-btn">取消</button>
-        <button class="btn btn-outline" id="btn-save-draft">存為草稿</button>
-        <button class="btn btn-primary" id="btn-save-order">建立單據</button>
+        <button class="btn btn-outline order-entry" id="btn-save-draft">存為草稿</button>
+        <button class="btn btn-primary order-entry" id="btn-save-order">建立單據</button>
       </div>
     </div>
   </div>
