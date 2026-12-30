@@ -78,10 +78,18 @@ const fieldState = async page => ({
   r.check('出貨單顯示單價', await linePrice.isVisible(), true);
   r.check('出貨單單價唯讀', await linePrice.isEditable(), false);
   r.check('出貨單仍隱藏折扣', await page.locator('#order-lines .line-discount').first().isVisible(), false);
+  r.check('出貨單顯示小計', await page.locator('#order-lines .line-subtotal').first().isVisible(), true);
+  r.check('出貨單顯示總計', await page.locator('#order-total-display').isVisible(), true);
+  r.check('出貨單仍隱藏整單折讓', await page.locator('#order-discount').isVisible(), false);
   await page.selectOption('#order-type', 'purchase');
+  r.check('進貨單顯示整單折讓', await page.locator('#order-discount').isVisible(), true);
   r.check('進貨單單價可編輯', await linePrice.isEditable(), true);
+  const hiddenAmounts = ['#order-lines .line-discount', '#order-discount', '#order-tax'];
+  for (const sel of hiddenAmounts) await page.locator(sel).first().fill('10');
   await page.selectOption('#order-type', 'sale');
   r.check('切回出貨單單價恢復唯讀', await linePrice.isEditable(), false);
+  r.check('切回出貨單清除折扣、折讓與稅額',
+    await Promise.all(hiddenAmounts.map(sel => page.locator(sel).first().inputValue())), ['0', '0', '0']);
 
   // 接續單據只適用進貨／出貨；調整單在新增時已藏起，改用 evaluate 直接切值觸發 change。
   const parentVisible = () => page.locator('#order-parent-group').isVisible();
@@ -257,7 +265,13 @@ const fieldState = async page => ({
   await page.click('#btn-add-line');
   r.check('草稿新加明細單價也唯讀', await page.locator('#order-lines .line-price').last().isEditable(), false);
   await page.locator('#order-lines .btn-remove-line').last().click();
+  const amounts = async () => [
+    await page.locator('#order-lines .line-subtotal').first().textContent(),
+    await page.locator('#order-total-display').textContent()
+  ].map(t => Number(t.replace(/[^\d.-]/g, '')));
+  r.check('出貨單草稿帶出小計與總計', await amounts(), [176, 176]);
   await draftQty.fill('3');
+  r.check('改數量後小計與總計同步', await amounts(), [264, 264]);
   await page.click('#btn-save-draft');
   await page.waitForTimeout(800);
   r.check('儲存草稿保留原單價並更新數量', draftSaves.map(b => b.p_items),

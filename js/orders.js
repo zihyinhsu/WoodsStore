@@ -834,10 +834,10 @@ function setParentLocked(order) {
     : PARENT_HINT;
 }
 
-// 出貨單的單價一律帶商品售價，只供核對、不開放修改；折扣、小計與總計維持隱藏。
+// 出貨單的單價一律帶商品售價，只供核對、不開放修改；小計與總計照常顯示，折扣、整單折讓與稅額維持隱藏。
 function applyPriceMode() {
   const isSale = document.getElementById('order-type').value === 'sale';
-  document.getElementById('order-modal').classList.toggle('hide-prices', isSale);
+  document.getElementById('order-modal').classList.toggle('hide-discounts', isSale);
   document.querySelectorAll('#order-lines .line-price').forEach(input => { input.readOnly = isSale; });
 }
 
@@ -859,8 +859,8 @@ function addLineItem(extraProduct = null) {
     <div class="line-spec-unit text-muted" style="font-size: 0.9rem; padding: 0.5rem;">-</div>
     <input type="number" class="form-control line-qty" min="0.01" step="0.01" value="1" required>
     <input type="number" class="form-control line-price" min="0" step="any" value="0" required>
-    <input type="number" class="form-control line-discount price-col" min="0" max="100" value="0">
-    <div class="line-subtotal price-col" style="padding: 0.5rem; font-weight: 500;">NT$ 0</div>
+    <input type="number" class="form-control line-discount discount-col" min="0" max="100" value="0">
+    <div class="line-subtotal" style="padding: 0.5rem; font-weight: 500;">NT$ 0</div>
     <button type="button" class="btn btn-outline text-danger btn-remove-line" style="padding: 0.5rem;">✕</button>
   `;
   
@@ -906,15 +906,15 @@ function calculateTotal() {
     const price = parseFloat(row.querySelector('.line-price').value) || 0;
     const discount = parseFloat(row.querySelector('.line-discount').value) || 0;
     
-    const subtotal = qty * price * (1 - discount / 100);
+    const subtotal = round2(qty * price * (1 - discount / 100));
     row.querySelector('.line-subtotal').textContent = formatCurrency(subtotal);
-    total += subtotal;
+    total = round2(total + subtotal);
   });
   
   const orderDiscount = parseFloat(document.getElementById('order-discount').value) || 0;
   const orderTax = parseFloat(document.getElementById('order-tax').value) || 0;
   
-  const finalTotal = total - orderDiscount + orderTax;
+  const finalTotal = round2(total - orderDiscount + orderTax);
   document.getElementById('order-total-display').textContent = formatCurrency(finalTotal);
 }
 
@@ -1219,8 +1219,15 @@ function setupEventListeners() {
     openModal('order-modal');
   });
 
-  document.getElementById('order-type').addEventListener('change', () => {
+  document.getElementById('order-type').addEventListener('change', (e) => {
     applyPriceMode();
+    // 出貨單看不到折扣、整單折讓與稅額，先前填的值若留著，會默默算進總計並存檔。
+    // 只在使用者切換類型時清除；放進 applyPriceMode 會連既有草稿存的值也清掉。
+    if (e.target.value === 'sale') {
+      document.querySelectorAll('#order-lines .line-discount, #order-discount, #order-tax')
+        .forEach(input => { input.value = 0; });
+      calculateTotal();
+    }
     
     updatePartnerDropdown();
     loadParentOptions();

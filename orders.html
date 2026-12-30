@@ -50,18 +50,15 @@
       align-items: center;
       margin-bottom: 0.5rem;
     }
-    .hide-prices .price-col {
+    .hide-discounts .discount-col {
       display: none !important;
     }
-    .hide-prices .line-item-row {
-      grid-template-columns: 3fr 1.5fr 1fr 1.5fr auto;
+    .hide-discounts .line-item-row {
+      grid-template-columns: 3fr 1.5fr 1fr 1.5fr 1.5fr auto;
     }
     .line-price:read-only {
       background: transparent;
       cursor: default;
-    }
-    .hide-prices .totals-section {
-      display: none !important;
     }
     .confirmed-hint {
       padding: 0.75rem 1rem;
@@ -344,8 +341,8 @@
             <div>規格/單位</div>
             <div>數量</div>
             <div>單價</div>
-            <div class="price-col">折扣(%)</div>
-            <div class="price-col">小計</div>
+            <div class="discount-col">折扣(%)</div>
+            <div>小計</div>
             <div></div>
           </div>
           
@@ -354,7 +351,7 @@
           </div>
 
           <div class="d-flex justify-between align-center mt-4 pt-3 totals-section" style="border-top: 2px solid var(--border-color);">
-            <div class="d-flex gap-3">
+            <div class="d-flex gap-3 discount-col">
               <div class="form-group mb-0">
                 <label>整單折讓</label>
                 <input type="number" id="order-discount" class="form-control" value="0" min="0" style="width: 100px;">
@@ -364,7 +361,7 @@
                 <input type="number" id="order-tax" class="form-control" value="0" min="0" style="width: 100px;">
               </div>
             </div>
-            <div class="text-right">
+            <div class="text-right" style="margin-left: auto;">
               <div class="text-muted" style="font-weight: 600;">總計金額</div>
               <div class="total-display" id="order-total-display">NT$ 0</div>
             </div>
