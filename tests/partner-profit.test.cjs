@@ -79,8 +79,9 @@ const profitRows = page => page.$$eval('#partner-profit-table tbody tr', rows =>
   //      （游標變 pointer）。游標有反應代表 chart.js 有認到那一列，tooltip 也就畫得出來。 ----
   if (hasData) {
     const box = await page.locator('#partner-profit-chart').boundingBox();
-    // 第一根長條在最上面；intersect: false 讓該列任何 x 位置都算命中。
-    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.12);
+    // 第一根長條在最上面；intersect: false 讓繪圖區內該列任何 x 位置都算命中。
+    // 取水平中央：左側是客戶名稱軸，寬度隨名稱長短變動，落在那裡不算 hover 到圖表。
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.12);
     await page.waitForTimeout(500);
 
     const cursor = await page.locator('#partner-profit-chart').evaluate(el => el.style.cursor);

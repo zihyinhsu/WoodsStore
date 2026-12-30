@@ -43,11 +43,7 @@ const stockPairs = page => page.$$eval('#products-table tbody tr', rows =>
     r.truthy('庫存不足分頁有資料', stocks.length > 0);
   }
 
-  // 分頁筆數必須少於或等於全部商品
-  const lowSkus = await cellTexts(page, '#products-table tbody tr td:first-child');
-  const allSet = new Set(allSkus);
-  const isSubset = lowSkus.every(sku => allSet.has(sku) || allSkus.length >= 10);
-  r.truthy('庫存不足為商品子集', isSubset);
+  const lowSkus = emptyState > 0 ? [] : await cellTexts(page, '#products-table tbody tr td:first-child');
 
   // 數量標記與實際筆數一致
   const badge = page.locator('#low-stock-count');
@@ -62,6 +58,17 @@ const stockPairs = page => page.$$eval('#products-table tbody tr', rows =>
   await page.waitForTimeout(2500);
   const backSkus = await cellTexts(page, '#products-table tbody tr td:first-child');
   r.check('切回所有商品還原清單', backSkus, allSkus);
+
+  // 庫存不足的商品都要能在「所有商品」找到。逐一搜尋編號，而不是比對第一頁：
+  // 清單有分頁，缺貨商品本來就不一定在第一頁。
+  const missing = [];
+  for (const sku of lowSkus) {
+    await page.fill('#search-input', sku);
+    await page.waitForTimeout(1200);
+    const found = await cellTexts(page, '#products-table tbody tr td:first-child');
+    if (!found.includes(sku)) missing.push(sku);
+  }
+  r.check('庫存不足的商品都在所有商品內', missing, []);
 
   // 由總覽卡片帶 hash 進來要直接停在庫存不足分頁
   await goto(page, 'products.html#view=low-stock');
